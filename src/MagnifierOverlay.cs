@@ -122,17 +122,21 @@ namespace ImageLens
         {
         }
 
-        public void ShowAt(Rectangle imageBounds, bool floatingShape)
+        public void ShowAt(Rectangle imageBounds, bool floatingShape, string host)
         {
             Rectangle work = Screen.FromRectangle(imageBounds).WorkingArea;
 
             // 两类图片的 Excel「布局选项」按钮垂直位置不同（实测）：
             //   内嵌图片：按钮底边贴近单元格顶边，按钮中心 ≈ Top - 17.5
             //   浮动图片：按钮顶边贴近图片顶边，按钮中心 ≈ Top + 11.5
-            // 统一按「放大镜圆心」定位，圆心沿用旧版 30px 画布的位置，换画布也不会挪位。
+            // Word 没有「单元格图片」这一类，但旧代码没给 Word 标记 floatingShape，
+            // 导致它误用了 Top - 17 的 Excel 内嵌算法，比布局按钮高了约 29px。
+            // Word 的布局按钮中心同样在 Top + 11.5 附近，因此按浮动图片的高度对齐。
+            bool alignWithFloatingButton = floatingShape
+                || string.Equals(host, "Word", StringComparison.OrdinalIgnoreCase);
             int gap = floatingShape ? FloatingGap : CellGap;
             int centerX = imageBounds.Right + LayoutButtonWidth + gap + LegacyCenter;
-            int centerY = floatingShape
+            int centerY = alignWithFloatingButton
                 ? imageBounds.Top - FloatingLift + LegacyCenter
                 : imageBounds.Top - LayoutButtonHeight - CellLift + LegacyCenter;
 
@@ -176,12 +180,13 @@ namespace ImageLens
                 Render();
             }
 
-            int btnY = floatingShape ? imageBounds.Top : imageBounds.Top - LayoutButtonHeight;
+            int btnY = alignWithFloatingButton ? imageBounds.Top : imageBounds.Top - LayoutButtonHeight;
             Rectangle layoutBtn = new Rectangle(
                 imageBounds.Right, btnY, LayoutButtonWidth, LayoutButtonHeight);
             Logger.WriteThrottled("OVERLAY_VISIBLE",
                 "overlay: visible=" + Visible + " location=" + _targetLocation
-                + " anchor=" + imageBounds + " floating=" + floatingShape + " layoutBtn=" + layoutBtn
+                + " anchor=" + imageBounds + " floating=" + floatingShape + " host=" + host
+                + " layoutBtn=" + layoutBtn
                 + " overlap=" + layoutBtn.IntersectsWith(new Rectangle(_targetLocation, Size))
                 + " pushed=" + needPush + " owner=" + _ownerAttached + " handle=" + Handle);
         }

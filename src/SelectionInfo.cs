@@ -24,8 +24,9 @@ namespace ImageLens
         public Func<Image> Capture { get; private set; }
 
         /// <summary>
-        /// true = 浮动图片（Shapes 集合里的 Picture），false = 单元格内图片。
-        /// 两类图片的 Excel「布局选项」按钮垂直位置不同，浮层据此调整高度。
+        /// true = 浮动图片（Shapes 集合里的 Picture），false = 单元格内图片或 Word 图片。
+        /// 两类图片的 Excel「布局选项」按钮垂直位置不同，浮层据此调整高度；
+        /// Word 图片虽为 false，但浮层会按宿主名改用浮动按钮高度，避免上下错位。
         /// </summary>
         public bool FloatingShape { get; private set; }
     }

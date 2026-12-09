@@ -224,6 +224,7 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 - **Excel 取原图不碰剪贴板**：单元格图片（「图片置于单元格中」）和浮动 Shape 都直接从 `.xlsx` 的 OpenXML 里定位到 `xl/media/imageN.*` 原始字节。这样既能拿到无白边的原图，也避免 `Copy()` 让 Excel 进入复制模式、从而收起「布局选项」浮动按钮。只有在提取失败时才回退剪贴板，并立即清除复制模式。
 - **Word / PPT 仍走剪贴板**（Interop 未暴露原始图片字节），取图前保存剪贴板，取完尽量还原。
 - **坐标**：Word 用 `Window.GetPoint`；Excel/PPT 用 `PointsToScreenPixelsX/Y`。注意 `Range.Left/Top` 是 point，`PointsToScreenPixels*` 接收的是 pixel，96 DPI 下按 `1pt = 4/3px` 换算。
+- **Word 按钮高度**：Word 图片的 `floatingShape` 为 `false`，但它的「布局选项」按钮高度基准与 Excel 浮动图片一致。浮层按宿主名改用 `Top + 12` 附近的圆心高度，不再比布局按钮高出一截。
 - **浮层**：分层窗口（`UpdateLayeredWindow`）+ 4 倍超采样绘制再缩小，边缘平滑无绿边；作为 Excel 主窗口的 owned window 存在，不进入全局置顶组，因此不会压掉 Excel 自己的「布局选项」按钮。
 - **日志**：`%LOCALAPPDATA%\ImageLens\imagelens.log`，记录检测、取图路径、坐标、浮层状态，排查时附上此文件。
 

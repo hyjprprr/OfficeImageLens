@@ -156,7 +156,7 @@ namespace ImageLens
             // 之前按图片宽高比收缩会算错锚点，导致放大镜压到布局按钮上。
             Logger.WriteThrottled(_appName + "_SHOW",
                 _appName + " tick: SHOW overlay at " + info.ScreenBounds + " floating=" + info.FloatingShape);
-            _overlay.ShowAt(info.ScreenBounds, info.FloatingShape);
+            _overlay.ShowAt(info.ScreenBounds, info.FloatingShape, _appName);
         }
 
         private void LogThrottled(string context, Exception ex)
