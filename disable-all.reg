@@ -1,0 +1,13 @@
+Windows Registry Editor Version 5.00
+
+; Emergency switch: set LoadBehavior to 0 so Office skips the add-in.
+; Double-click, confirm, then restart Office.
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\Word\Addins\ImageLens.WordAddin]
+"LoadBehavior"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\Excel\Addins\ImageLens.ExcelAddin]
+"LoadBehavior"=dword:00000000
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\PowerPoint\Addins\ImageLens.PowerPointAddin]
+"LoadBehavior"=dword:00000000

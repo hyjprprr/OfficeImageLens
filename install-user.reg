@@ -1,0 +1,84 @@
+Windows Registry Editor Version 5.00
+
+; Per-user COM registration for OfficeImageLens.dll
+; No administrator rights required. Double-click this file to import.
+; If the DLL is moved, update every CodeBase path below.
+
+; ---- Word ----
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}]
+@="ImageLens.WordAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}\InprocServer32]
+@="mscoree.dll"
+"ThreadingModel"="Both"
+"Class"="ImageLens.WordAddin"
+"Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
+"RuntimeVersion"="v4.0.30319"
+"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}\ProgID]
+@="ImageLens.WordAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.WordAddin]
+@="ImageLens.WordAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.WordAddin\CLSID]
+@="{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}"
+
+; ---- Excel ----
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}]
+@="ImageLens.ExcelAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}\InprocServer32]
+@="mscoree.dll"
+"ThreadingModel"="Both"
+"Class"="ImageLens.ExcelAddin"
+"Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
+"RuntimeVersion"="v4.0.30319"
+"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}\ProgID]
+@="ImageLens.ExcelAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.ExcelAddin]
+@="ImageLens.ExcelAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.ExcelAddin\CLSID]
+@="{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}"
+
+; ---- PowerPoint ----
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}]
+@="ImageLens.PowerPointAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}\InprocServer32]
+@="mscoree.dll"
+"ThreadingModel"="Both"
+"Class"="ImageLens.PowerPointAddin"
+"Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
+"RuntimeVersion"="v4.0.30319"
+"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+
+[HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}\ProgID]
+@="ImageLens.PowerPointAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.PowerPointAddin]
+@="ImageLens.PowerPointAddin"
+
+[HKEY_CURRENT_USER\Software\Classes\ImageLens.PowerPointAddin\CLSID]
+@="{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}"
+
+; ---- Office Addins ----
+[HKEY_CURRENT_USER\Software\Microsoft\Office\Word\Addins\ImageLens.WordAddin]
+"FriendlyName"="Picture Lens"
+"Description"="Magnifier for selected pictures"
+"LoadBehavior"=dword:00000003
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\Excel\Addins\ImageLens.ExcelAddin]
+"FriendlyName"="Picture Lens"
+"Description"="Magnifier for selected pictures"
+"LoadBehavior"=dword:00000003
+
+[HKEY_CURRENT_USER\Software\Microsoft\Office\PowerPoint\Addins\ImageLens.PowerPointAddin]
+"FriendlyName"="Picture Lens"
+"Description"="Magnifier for selected pictures"
+"LoadBehavior"=dword:00000003

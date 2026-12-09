@@ -1,0 +1,48 @@
+# ============================================================
+# OfficeImageLens - Git 忽略规则
+# ============================================================
+
+# ---- 编译产物 ----
+# DLL 由 build.bat 从 src\*.cs 生成，提交源码即可重建。
+# 注意：安装依赖本机构建出的 OfficeImageLens.dll，克隆后需先运行 build.bat。
+*.dll
+*.exe
+*.obj
+*.pdb
+*.lib
+*.ilk
+*.exp
+
+# ---- .NET / IDE 临时目录 ----
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.cache
+
+# ---- 注册表 / 脚本运行残留 ----
+*.log
+imagelens.log
+
+# ---- Windows 系统文件 ----
+Thumbs.db
+thumbs.db
+ehthumbs.db
+Desktop.ini
+desktop.ini
+$RECYCLE.BIN/
+
+# ---- 备份与临时文件 ----
+*.bak
+*.tmp
+*.temp
+*.orig
+*~
+*.swp
+
+# ---- 预览图（由 tools/preview.bat 生成到 %TEMP%，此处兜底） ----
+lens_*.png

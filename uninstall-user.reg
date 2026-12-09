@@ -1,0 +1,13 @@
+Windows Registry Editor Version 5.00
+
+; Undo install-user.reg. Double-click to import, then restart Office.
+
+[-HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}]
+[-HKEY_CURRENT_USER\Software\Classes\ImageLens.WordAddin]
+[-HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}]
+[-HKEY_CURRENT_USER\Software\Classes\ImageLens.ExcelAddin]
+[-HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}]
+[-HKEY_CURRENT_USER\Software\Classes\ImageLens.PowerPointAddin]
+[-HKEY_CURRENT_USER\Software\Microsoft\Office\Word\Addins\ImageLens.WordAddin]
+[-HKEY_CURRENT_USER\Software\Microsoft\Office\Excel\Addins\ImageLens.ExcelAddin]
+[-HKEY_CURRENT_USER\Software\Microsoft\Office\PowerPoint\Addins\ImageLens.PowerPointAddin]
