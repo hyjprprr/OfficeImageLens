@@ -28,7 +28,7 @@ namespace ImageLens
         private const int CellLift = 2;            // 内嵌图片：相对 Top-30 的下移补偿
         private const int FloatingGap = 14;        // 浮动图片：水平间距
         private const int FloatingLift = 3;        // 浮动图片：相对 Top 的上移
-        private const int WordGap = 22;            // Word：与布局按钮的水平间距（实测 8px 太挤）
+        private const int WordGap = 14;            // Word：水平间距（8px 太挤，22px 会压住插入批注按钮）
         private const int WordDrop = 6;            // Word：相对浮动按钮高度再下移，对齐布局按钮中心
 
         // ——— Win32 ———
@@ -133,8 +133,8 @@ namespace ImageLens
             //   浮动图片：按钮顶边贴近图片顶边，按钮中心 ≈ Top + 11.5
             // Word 没有「单元格图片」这一类，但旧代码没给 Word 标记 floatingShape，
             // 导致它误用了 Top - 17 的 Excel 内嵌算法，比布局按钮高了约 29px。
-            // Word 布局按钮中心实测比 Excel 浮动图片再低约 6px、水平间距需加大，
-            // 因此按宿主名额外下移 WordDrop 并采用 WordGap。
+            // Word 布局按钮中心实测比 Excel 浮动图片再低约 6px；水平间距取 14px，
+            // 既能离开布局按钮，又不会压住右侧的「插入批注」按钮。
             bool isWord = string.Equals(host, "Word", StringComparison.OrdinalIgnoreCase);
             bool alignWithFloatingButton = floatingShape || isWord;
             int gap = isWord ? WordGap : (floatingShape ? FloatingGap : CellGap);
