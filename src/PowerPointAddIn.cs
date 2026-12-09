@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using Extensibility;
 
@@ -85,10 +86,19 @@ namespace ImageLens
 
             string key;
             Rectangle bounds;
+            int slideIndex = 0;
+            string shapeName = null;
+            int shapeType = 0;
+            int shapeId = 0;
             try
             {
-                string slideName = (string)shape.Parent.Name;
-                key = "P:" + slideName + ":" + (string)shape.Name;
+                dynamic parent = shape.Parent;
+                slideIndex = (int)parent.SlideIndex;
+                shapeName = (string)shape.Name;
+                shapeType = (int)shape.Type;
+                shapeId = (int)shape.Id;
+                string slideName = (string)parent.Name;
+                key = "P:" + slideName + ":" + shapeName + ":" + shapeId;
                 bounds = GetBounds(window, shape);
             }
             catch
@@ -96,11 +106,146 @@ namespace ImageLens
                 return null;
             }
 
+            // 链接图片没有内嵌媒体字节，只能走剪贴板。
+            Func<string, byte[]> extract = null;
+            if (shapeType == OfficeShapeType.MsoPicture && slideIndex > 0
+                && (!string.IsNullOrEmpty(shapeName) || shapeId > 0))
+            {
+                extract = delegate(string path)
+                {
+                    return PresentationImageExtractor.TryExtract(path, slideIndex, shapeName, shapeId);
+                };
+            }
+
             dynamic capturedShape = shape;
-            return new SelectionInfo(
-                key,
-                bounds,
-                delegate { return ClipboardImage.Capture(delegate { capturedShape.Copy(); }); });
+            return new SelectionInfo(key, bounds, PptCapture(application, capturedShape, extract));
+        }
+
+        /// <summary>
+        /// 原图优先：先试 pptx 的 ppt/media 原始字节；失败才退回 Shape.Copy()。
+        /// 两条路径都打 ORIGINAL / THUMB 标记。
+        /// </summary>
+        private static Func<Image> PptCapture(dynamic application, dynamic shape,
+            Func<string, byte[]> extractOriginal)
+        {
+            return delegate
+            {
+                Image img = LoadOriginal(application, extractOriginal);
+                if (img != null)
+                {
+                    Logger.WriteThrottled("P_CAPTURE",
+                        "P capture: ORIGINAL " + img.Width + "x" + img.Height);
+                    return img;
+                }
+
+                img = ClipboardImage.Capture(delegate { shape.Copy(); });
+                Logger.WriteThrottled("P_CAPTURE",
+                    "P capture: THUMB " + (img == null ? "NULL" : img.Width + "x" + img.Height));
+                return img;
+            };
+        }
+
+        /// <summary>
+        /// 先直读磁盘上的 pptx；文档被独占或未保存时，
+        /// 让 PowerPoint 自己 SaveCopyAs 一份临时副本再解析，用完删除。
+        /// </summary>
+        private static Image LoadOriginal(dynamic application, Func<string, byte[]> extractOriginal)
+        {
+            if (extractOriginal == null) return null;
+
+            string pptxPath = ResolveLocalPresentationPath(application);
+            Image img = BytesToImage(extractOriginal(pptxPath));
+            if (img != null) return img;
+
+            string tempPath = null;
+            try
+            {
+                dynamic pres = application.ActivePresentation;
+                if (pres == null) return null;
+
+                tempPath = Path.Combine(Path.GetTempPath(),
+                    "imagelens_ppt_" + Guid.NewGuid().ToString("N") + ".pptx");
+                pres.SaveCopyAs(tempPath);
+                Logger.WriteThrottled("P_SAVECOPY", "P saved presentation copy: " + tempPath);
+                return BytesToImage(extractOriginal(tempPath));
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteThrottled("P_SAVECOPY_ERR", "P SaveCopyAs failed: " + ex.Message);
+                return null;
+            }
+            finally
+            {
+                if (tempPath != null)
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); }
+                    catch { }
+                }
+            }
+        }
+
+        private static Image BytesToImage(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream(bytes))
+                {
+                    return new Bitmap(stream);
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteThrottled("P_ORIGIMG", "P original image decode failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        /// <summary>OneDrive 文档的 FullName 可能是网页 URL，需换成本地同步副本路径。</summary>
+        private static string ResolveLocalPresentationPath(dynamic application)
+        {
+            string fullName = null;
+            string name = null;
+            try
+            {
+                dynamic pres = application.ActivePresentation;
+                fullName = (string)pres.FullName;
+                name = (string)pres.Name;
+            }
+            catch { }
+
+            if (!string.IsNullOrEmpty(fullName)
+                && !fullName.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                && !fullName.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                && File.Exists(fullName))
+                return fullName;
+
+            if (string.IsNullOrEmpty(name)) return null;
+
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] roots = new string[]
+            {
+                Path.Combine(profile, "OneDrive"),
+                Path.Combine(profile, "OneDrive - Personal"),
+                Environment.GetEnvironmentVariable("OneDrive"),
+                Environment.GetEnvironmentVariable("OneDriveConsumer")
+            };
+
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root)) continue;
+                try
+                {
+                    string[] found = Directory.GetFiles(root, name, SearchOption.AllDirectories);
+                    if (found.Length > 0)
+                    {
+                        Logger.WriteThrottled("P_PPTFOUND", "P pptx local: " + found[0]);
+                        return found[0];
+                    }
+                }
+                catch { }
+            }
+            return null;
         }
 
         private static Rectangle GetBounds(dynamic window, dynamic shape)

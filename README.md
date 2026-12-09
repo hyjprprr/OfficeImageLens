@@ -10,9 +10,9 @@
 
 | 组件 | 支持版本 | 说明 |
 |---|---|---|
-| Word | 2010 及以上、Microsoft 365 桌面版 | 嵌入型（InlineShape）与浮动型（Shape）图片；取图经剪贴板 |
+| Word | 2010 及以上、Microsoft 365 桌面版 | 嵌入型（InlineShape）与浮动型（Shape）图片；已保存的 `.docx` 优先走 OpenXML 原图提取，失败回退剪贴板 |
 | Excel | 2010 及以上、Microsoft 365 桌面版 | 浮动图片（Shape）；`.xlsx` / `.xlsm` 优先走 OpenXML 原图提取，失败回退剪贴板 |
-| PowerPoint | 2010 及以上、Microsoft 365 桌面版 | 选中的 Shape 图片；取图经剪贴板 |
+| PowerPoint | 2010 及以上、Microsoft 365 桌面版 | 选中的 Shape 图片；已保存的 `.pptx` 优先走 OpenXML 原图提取，失败回退剪贴板 |
 | Excel「置于单元格中」图片 | **Microsoft 365 / Excel 2024** | 微软官方标注的适用范围。Excel 2019 及更早版本没有该功能，检测分支不会触发；Excel 2021 未列入官方适用范围，不作保证 |
 
 **为什么能跨版本**：插件实现的是 Office 官方 `Extensibility.IDTExtensibility2`，COM 调用全部用 `dynamic` 后期绑定，不携带任何版本的 PIA；程序集以 AnyCPU 编译，注册项使用版本无关的 `HKCU\Software\Microsoft\Office\<App>\Addins`。因此各版本、32/64 位共用同一份 DLL 和同一套安装脚本。
@@ -21,7 +21,7 @@
 
 - 需要 Windows 7 及以上、.NET Framework 4.x；编译依赖随 Office 安装的 `Extensibility.dll`（见 1.1）。
 - 仅支持 **Windows 桌面版 Office**。Web 版、Mac 版、WPS，以及 Office 2007 及更早版本不在支持范围内。
-- 原图提取依赖 `.xlsx` / `.xlsm` 的 OpenXML 包结构；老式二进制文档（`.doc` / `.xls` / `.ppt`）会回退到剪贴板缩略图，可能带白边或受显示尺寸限制。
+- 原图提取依赖 `.docx` / `.xlsx` / `.xlsm` / `.pptx` 的 OpenXML 包结构；老式二进制文档（`.doc` / `.xls` / `.ppt`）会回退到剪贴板缩略图，可能带白边或受显示尺寸限制。未保存的新插入图片、链接图片、Word 页眉/页脚/文本框内的图片、PPT 形状填充/组合内/SmartArt 图片也会回退。
 - 放大镜图标是仿 Office「布局选项」按钮绘制的；在带该按钮的版本上视觉一致，在更老的版本上照常显示，只是没有"同款"按钮可对比。
 
 > 本表依据代码依赖（后期绑定 COM、OpenXML / richValue 结构）与微软官方功能适用版本整理，并非逐版本实机回归的结论。新版 Office 若改动图片数据结构，原图提取会先回退到剪贴板。
@@ -38,7 +38,7 @@
 
 | 版本 | 内容 |
 |---|---|
-| v0.0.1 | 首版：Word / Excel / PowerPoint 图片放大镜与看板；Excel OpenXML 原图提取（含单元格图片，限 Microsoft 365 / Excel 2024）。 |
+| v0.0.1 | 首版：Word / Excel / PowerPoint 图片放大镜与看板；Excel OpenXML 原图提取（含单元格图片，限 Microsoft 365 / Excel 2024）；Word `.docx` 与 PowerPoint `.pptx` OpenXML 原图提取（内嵌图按序号、浮动图按形状 ID / 尾号匹配），失败回退剪贴板；Word 放大镜按钮与「布局选项」对齐。 |
 
 ---
 
@@ -62,11 +62,13 @@ OfficeImageLens/
 │   ├── ImageViewerForm.cs     图片看板（旋转/缩放/平移）
 │   ├── SelectionInfo.cs       选中项描述（含浮动图片标记）
 │   ├── CellImageExtractor.cs  Excel 原图提取（OpenXML: 单元格图片 + 浮动 Shape）
-│   ├── ClipboardImage.cs      剪贴板取图兜底（仅 Word/PPT 与失败回退）
+│   ├── DocumentImageExtractor.cs  Word 原图提取（docx OpenXML: 内嵌图 + 浮动 Shape）
+│   ├── PresentationImageExtractor.cs  PPT 原图提取（pptx OpenXML: slide 序号 + 形状名）
+│   ├── ClipboardImage.cs      剪贴板取图兜底（仅失败回退）
 │   ├── Logger.cs              诊断日志（节流）
-│   ├── WordAddIn.cs           Word 适配（GetPoint + CopyAsPicture）
+│   ├── WordAddIn.cs           Word 适配（GetPoint + docx 原图优先 / CopyAsPicture 回退）
 │   ├── ExcelAddIn.cs          Excel 适配（PointsToScreenPixelsX/Y + 原图提取）
-│   ├── PowerPointAddIn.cs     PowerPoint 适配
+│   ├── PowerPointAddIn.cs     PowerPoint 适配（pptx 原图优先 / Shape.Copy 回退）
 │   └── AssemblyInfo.cs        程序集 COM 可见性设置
 └── tools/
     ├── preview.bat            渲染放大镜图标预览图（可选，用于调造型）
@@ -222,7 +224,8 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 - 没有用 VSTO，而是直接实现 `IDTExtensibility2`。一个 DLL 注册三个 ProgID，分别挂到 Word / Excel / PowerPoint。
 - COM 调用全部使用 `dynamic` 后期绑定，因此不需要携带三个 Office PIA，32/64 位 Office 通用。
 - **Excel 取原图不碰剪贴板**：单元格图片（「图片置于单元格中」）和浮动 Shape 都直接从 `.xlsx` 的 OpenXML 里定位到 `xl/media/imageN.*` 原始字节。这样既能拿到无白边的原图，也避免 `Copy()` 让 Excel 进入复制模式、从而收起「布局选项」浮动按钮。只有在提取失败时才回退剪贴板，并立即清除复制模式。
-- **Word / PPT 仍走剪贴板**（Interop 未暴露原始图片字节），取图前保存剪贴板，取完尽量还原。
+- **Word 已支持 docx 原图**：`word/document.xml` 里按 `wp:docPr`（浮动图）或 `wp:inline` 序号（内嵌图）定位 `a:blip/@r:embed`，经 `word/_rels/document.xml.rels` 读到 `word/media/imageN.*` 原始字节；文档被独占或未保存时先 `SaveCopyAs` 临时副本再读。日志记 `W doc extract HIT` 与 `W capture: ORIGINAL`。链接图片、页眉/页脚图片、老式 `.doc` 无法走这条路，仍回退剪贴板。
+- **PPT 已支持 pptx 原图**：用 COM `SlideIndex` 在 `ppt/presentation.xml` 的 `sldIdLst` 里映射真实 slide part（不靠 `slideN.xml` 文件名猜），再按 `p:cNvPr/@name` 找 `a:blip/@r:embed`，经 slide rels 读 `ppt/media/imageN.*` 原始字节；被独占或未保存时先 `SaveCopyAs` 临时副本。日志记 `P ppt extract HIT` 与 `P capture: ORIGINAL`。一页多图且名字对不上时不猜图、直接回退，只有唯一一张 `p:pic` 时才兜底。链接图片、形状填充/组合内图片、老式 `.ppt` 仍回退剪贴板。
 - **坐标**：Word 用 `Window.GetPoint`；Excel/PPT 用 `PointsToScreenPixelsX/Y`。注意 `Range.Left/Top` 是 point，`PointsToScreenPixels*` 接收的是 pixel，96 DPI 下按 `1pt = 4/3px` 换算。
 - **Word 按钮位置**：Word 图片的 `floatingShape` 为 `false`，但它的「布局选项」按钮高度基准与 Excel 浮动图片一致。浮层按宿主名改用布局按钮实测中心高度，并留出约 14px 水平间距，既不贴住布局按钮，也不遮挡右侧的「插入批注」按钮。
 - **浮层**：分层窗口（`UpdateLayeredWindow`）+ 4 倍超采样绘制再缩小，边缘平滑无绿边；作为 Excel 主窗口的 owned window 存在，不进入全局置顶组，因此不会压掉 Excel 自己的「布局选项」按钮。
@@ -238,9 +241,9 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 | **加载项被禁用** | `文件 > 选项 > 加载项 > 禁用项目` 中重新启用。 |
 | **Excel 启动时崩溃 / 提示 imagelens.exceladdin 有问题** | 先双击 `disable-all.reg` 让 Office 跳过加载项，确认能打开；再双击 `install-user.reg` 恢复并把日志发出来。当前版本已使用 Office 官方 `Extensibility.IDTExtensibility2`，UI 初始化推迟到 `OnConnection`。 |
 | **布局按钮被隐藏 / 收起** | 新版本已消除剪贴板调用并改用 owned window。若仍出现，检查日志里 `OVERLAY_VISIBLE` 的 `overlap=` 是否为 `False`，以及取图是否走了 `THUMB`（走 `ORIGINAL` 才对）。 |
-| **图片带白边、不是原图** | 说明回退到了 `CopyPicture` 截图。检查日志的 `cell extract` / `shape HIT` 行，确认命中了 `xl/media/imageN.*`。OneDrive 同步文件需能找到本地副本；旧版 `.xls` 等非 OpenXML 文档也走这条回退路径。 |
+| **图片带白边、不是原图** | 说明回退到了 `CopyPicture` 截图。Word 检查日志的 `W doc extract HIT` 与 `W capture: ORIGINAL`，PPT 检查 `P ppt extract HIT` 与 `P capture: ORIGINAL`，Excel 检查 `cell extract` / `shape HIT` 是否命中 `xl/media/imageN.*`。OneDrive 同步文件需能找到本地副本；未保存的新图、链接图片、旧版 `.doc` / `.xls` / `.ppt` 也会走回退。 |
 | **旧版 Excel 里单元格图片没有放大镜** | 「置于单元格中」是 Microsoft 365 / Excel 2024 功能，旧版不会触发该检测分支；浮动图片仍支持。详见开头「兼容性（Office 版本）」。 |
 | **图片只露出一半时按钮不出现** | Word 的 `GetPoint` 在对象未完整显示时会抛错，滚动到完整可见即可。 |
 | **编译报 DLL 被占用** | 见 1.4：彻底退出 Office，并结束无窗口的残留 Excel 进程。 |
 | **换位置后加载项失效** | 见 2.1：同步修改 `install-user.reg` 中三处 `CodeBase` 并重新导入。 |
-| **剪贴板内容被改** | Word/PPT 取图会尝试还原，但某些延迟渲染格式可能无法完整恢复；Excel 已不走剪贴板。 |
+| **剪贴板内容被改** | PPT / Word 走回退路径时会尝试还原，但某些延迟渲染格式可能无法完整恢复；Word、PPT 的原图提取与 Excel 均不碰剪贴板。 |
