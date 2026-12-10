@@ -31,13 +31,14 @@
 ## 下载与版本
 
 - 仓库地址：<https://github.com/hyjprprr/OfficeImageLens>
-- 最新发布：[v0.0.1](https://github.com/hyjprprr/OfficeImageLens/releases/tag/v0.0.1) —— 首个发布版本，包含编译好的 `OfficeImageLens.dll`、安装/卸载脚本、源码与本文档。
-  - 发布包名：`OfficeImageLens-v0.0.1.zip`，直接下载解压后按「二、安装」操作即可，无需自己编译。
+- 最新发布：[v0.0.2](https://github.com/hyjprprr/OfficeImageLens/releases/tag/v0.0.2) —— 修复页面缩放后放大镜锚点偏移，包含编译好的 `OfficeImageLens.dll`、安装/卸载脚本、源码与本文档。
+  - 发布包名：`OfficeImageLens-v0.0.2.zip`，直接下载解压后按「二、安装」操作即可，无需自己编译。
 - 克隆源码：`git clone https://github.com/hyjprprr/OfficeImageLens.git`
   - 注意：仓库按 `.gitignore` 规则**不跟踪 `*.dll`**，克隆后需先运行 `build.bat` 生成 DLL，或直接下载上面的 release 包。
 
 | 版本 | 内容 |
 |---|---|
+| v0.0.2 | 修复 Excel 页面缩放后放大镜锚点偏移：`Range/Shape.Left/Top` 到屏幕像素的换算补上 `ActiveWindow.Zoom` 与 DPI；Word / PPT 定位日志补记 Zoom。 |
 | v0.0.1 | 首版：Word / Excel / PowerPoint 图片放大镜与看板；Excel OpenXML 原图提取（含单元格图片，限 Microsoft 365 / Excel 2024）；Word `.docx` 与 PowerPoint `.pptx` OpenXML 原图提取（内嵌图按序号、浮动图按形状 ID / 尾号匹配），失败回退剪贴板；Word 放大镜按钮与「布局选项」对齐。 |
 
 ---
@@ -224,7 +225,7 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 - **Excel 取原图不碰剪贴板**：单元格图片（「图片置于单元格中」）和浮动 Shape 都直接从 `.xlsx` 的 OpenXML 里定位到 `xl/media/imageN.*` 原始字节。这样既能拿到无白边的原图，也避免 `Copy()` 让 Excel 进入复制模式、从而收起「布局选项」浮动按钮。只有在提取失败时才回退剪贴板，并立即清除复制模式。
 - **Word 已支持 docx 原图**：`word/document.xml` 里按 `wp:docPr`（浮动图）或 `wp:inline` 序号（内嵌图）定位 `a:blip/@r:embed`，经 `word/_rels/document.xml.rels` 读到 `word/media/imageN.*` 原始字节；文档被独占或未保存时先 `SaveCopyAs` 临时副本再读。日志记 `W doc extract HIT` 与 `W capture: ORIGINAL`。链接图片、页眉/页脚图片、老式 `.doc` 无法走这条路，仍回退剪贴板。
 - **PPT 已支持 pptx 原图**：用 COM `SlideIndex` 在 `ppt/presentation.xml` 的 `sldIdLst` 里映射真实 slide part（不靠 `slideN.xml` 文件名猜），再按 `p:cNvPr/@name` 找 `a:blip/@r:embed`，经 slide rels 读 `ppt/media/imageN.*` 原始字节；被独占或未保存时先 `SaveCopyAs` 临时副本。日志记 `P ppt extract HIT` 与 `P capture: ORIGINAL`。一页多图且名字对不上时不猜图、直接回退，只有唯一一张 `p:pic` 时才兜底。链接图片、形状填充/组合内图片、老式 `.ppt` 仍回退剪贴板。
-- **坐标**：Word 用 `Window.GetPoint`；Excel/PPT 用 `PointsToScreenPixelsX/Y`。注意 `Range.Left/Top` 是 point，`PointsToScreenPixels*` 接收的是 pixel，96 DPI 下按 `1pt = 4/3px` 换算。
+- **坐标**：Word 用 `Window.GetPoint`，PPT 用 `DocumentWindow.PointsToScreenPixelsX/Y`，两者返回值已随视图缩放变化。Excel 的 `Window.PointsToScreenPixelsX/Y(m)` 实际是「A1 屏幕原点 + m 像素」（m 是像素，不是 point），而 `Range/Shape.Left/Top` 是文档 point；因此必须先按 `DPI/72 × Zoom/100` 换算成像素，否则缩放后放大镜会按 Zoom 比例整体偏移。三个宿主都把当前 Zoom 写进定位日志。
 - **Word 按钮位置**：Word 图片的 `floatingShape` 为 `false`，但它的「布局选项」按钮高度基准与 Excel 浮动图片一致。浮层按宿主名改用布局按钮实测中心高度，并留出约 14px 水平间距，既不贴住布局按钮，也不遮挡右侧的「插入批注」按钮。
 - **浮层**：分层窗口（`UpdateLayeredWindow`）+ 4 倍超采样绘制再缩小，边缘平滑无绿边；作为 Excel 主窗口的 owned window 存在，不进入全局置顶组，因此不会压掉 Excel 自己的「布局选项」按钮。
 - **日志**：`%LOCALAPPDATA%\ImageLens\imagelens.log`，记录检测、取图路径、坐标、浮层状态，排查时附上此文件。

@@ -52,6 +52,51 @@ namespace ImageLens
     {
         public ExcelHost() : base("Excel") { }
 
+        // Excel 的 Range/Shape.Left/Top 是「文档 point」，ActiveWindow.Zoom 是百分比。
+        // 屏幕像素偏移必须同时乘 DPI 和 Zoom；旧代码只按 100% 的 4/3 算，
+        // 用户一缩放页面，锚点就会按 Zoom 比例整体偏移（200% 时差一倍）。
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetDeviceCaps(IntPtr hDc, int index);
+
+        private const int LogPixelsX = 88;
+        private const int LogPixelsY = 90;
+
+        private static double GetZoomPercent(dynamic application)
+        {
+            try
+            {
+                double zoom = (double)application.ActiveWindow.Zoom;
+                return zoom > 0 ? zoom : 100.0;
+            }
+            catch
+            {
+                return 100.0;
+            }
+        }
+
+        private static double GetPixelsPerPoint(double zoomPercent, bool vertical)
+        {
+            int dpi = 96;
+            try
+            {
+                IntPtr dc = GetDC(IntPtr.Zero);
+                if (dc != IntPtr.Zero)
+                {
+                    int value = GetDeviceCaps(dc, vertical ? LogPixelsY : LogPixelsX);
+                    ReleaseDC(IntPtr.Zero, dc);
+                    if (value > 0) dpi = value;
+                }
+            }
+            catch { }
+            return dpi / 72.0 * zoomPercent / 100.0;
+        }
+
         protected override SelectionInfo ProbeSelection(dynamic application)
         {
             if (application == null)
@@ -506,15 +551,18 @@ namespace ImageLens
 
             // PointsToScreenPixelsX/Y(0) 是工作表原点(A1左上角)的屏幕坐标，滚动后可为负。
             // 关键坑：P2S 的参数 m 是「像素」，而 Range.Left/Top 是「文档 point」。
-            // 96 DPI 下 1 point = 4/3 pixel，必须先换算再相加，否则位置系统性偏移。
-            // 关系：P2S(m) = P2S(0) + m
+            // 实测 P2S(m) = P2S(0) + m，所以必须先把 point 按 DPI × Zoom 换算成像素。
+            // 旧代码漏掉 Zoom，200% 缩放时锚点会偏出一倍距离。
+            double zoom = GetZoomPercent(application);
+            double scaleX = GetPixelsPerPoint(zoom, false);
+            double scaleY = GetPixelsPerPoint(zoom, true);
             int originX = window.PointsToScreenPixelsX(0);
             int originY = window.PointsToScreenPixelsY(0);
 
-            int pxLeft = (int)Math.Round(left * 4.0 / 3.0);
-            int pxTop = (int)Math.Round(top * 4.0 / 3.0);
-            int pxWidth = (int)Math.Round(width * 4.0 / 3.0);
-            int pxHeight = (int)Math.Round(height * 4.0 / 3.0);
+            int pxLeft = (int)Math.Round(left * scaleX);
+            int pxTop = (int)Math.Round(top * scaleY);
+            int pxWidth = (int)Math.Round(width * scaleX);
+            int pxHeight = (int)Math.Round(height * scaleY);
 
             int x = originX + pxLeft;
             int y = originY + pxTop;
@@ -524,6 +572,7 @@ namespace ImageLens
             Rectangle bounds = new Rectangle(x, y, right - x, bottom - y);
             Logger.WriteThrottled("E_BOUNDS", "E bounds: sel L/T=" + left + "/" + top
                 + " px=" + pxLeft + "/" + pxTop + " origin=" + originX + "/" + originY
+                + " zoom=" + zoom.ToString("F0") + "% scale=" + scaleX.ToString("F3") + "/" + scaleY.ToString("F3")
                 + " => " + bounds);
             return bounds;
         }
@@ -633,13 +682,16 @@ namespace ImageLens
             double height = (double)shape.Height;
 
             // 与 GetRangeBounds 保持同一套算法：Range/Shape 的 Left/Top 是文档 point，
-            // P2S 的参数要的是像素，必须先 ×4/3（96 DPI）。已用 RangeFromPoint 互逆实测确认。
+            // P2S 的参数要的是像素，必须先按 DPI × Zoom 换算。已用 RangeFromPoint 互逆实测确认。
+            double zoom = GetZoomPercent(application);
+            double scaleX = GetPixelsPerPoint(zoom, false);
+            double scaleY = GetPixelsPerPoint(zoom, true);
             int originX = window.PointsToScreenPixelsX(0);
             int originY = window.PointsToScreenPixelsY(0);
-            int pxLeft = (int)Math.Round(left * 4.0 / 3.0);
-            int pxTop = (int)Math.Round(top * 4.0 / 3.0);
-            int pxWidth = (int)Math.Round(width * 4.0 / 3.0);
-            int pxHeight = (int)Math.Round(height * 4.0 / 3.0);
+            int pxLeft = (int)Math.Round(left * scaleX);
+            int pxTop = (int)Math.Round(top * scaleY);
+            int pxWidth = (int)Math.Round(width * scaleX);
+            int pxHeight = (int)Math.Round(height * scaleY);
 
             int x = originX + pxLeft;
             int y = originY + pxTop;
@@ -649,7 +701,9 @@ namespace ImageLens
             Rectangle bounds = new Rectangle(x, y, right - x, bottom - y);
             Logger.WriteThrottled("E_BOUNDS_SHAPE",
                 "E shape bounds: L/T=" + left + "/" + top + " px=" + pxLeft + "/" + pxTop
-                + " origin=" + originX + "/" + originY + " => " + bounds);
+                + " origin=" + originX + "/" + originY
+                + " zoom=" + zoom.ToString("F0") + "% scale=" + scaleX.ToString("F3") + "/" + scaleY.ToString("F3")
+                + " => " + bounds);
             return bounds;
         }
     }

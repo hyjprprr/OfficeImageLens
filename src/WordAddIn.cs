@@ -285,6 +285,15 @@ namespace ImageLens
             int height = 0;
 
             window.GetPoint(ref left, ref top, ref width, ref height, target);
+
+            // GetPoint 本身已按当前视图缩放返回屏幕像素；记录 Zoom 便于复现时区分
+            // 「坐标换算错」和「布局按钮偏移错」两类问题。
+            double zoom = 100.0;
+            try { zoom = (double)window.View.Zoom.Percentage; }
+            catch { }
+            Logger.WriteThrottled("W_BOUNDS",
+                "W bounds: rect=" + left + "/" + top + "/" + width + "/" + height
+                + " zoom=" + zoom.ToString("F0") + "%");
             return new Rectangle(left, top, width, height);
         }
     }

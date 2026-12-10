@@ -260,7 +260,16 @@ namespace ImageLens
             int right = (int)window.PointsToScreenPixelsX(left + width);
             int bottom = (int)window.PointsToScreenPixelsY(top + height);
 
-            return new Rectangle(x, y, right - x, bottom - y);
+            // PPT 的 PointsToScreenPixelsX/Y 会随视图缩放返回屏幕坐标；
+            // 把 Zoom 写进日志，缩放后若仍错位就能一眼看出不是换算漏项。
+            double zoom = 100.0;
+            try { zoom = (double)window.View.Zoom; }
+            catch { }
+            Rectangle bounds = new Rectangle(x, y, right - x, bottom - y);
+            Logger.WriteThrottled("P_BOUNDS",
+                "P bounds: L/T=" + left + "/" + top + " W/H=" + width + "/" + height
+                + " zoom=" + zoom.ToString("F0") + "% => " + bounds);
+            return bounds;
         }
     }
 }
