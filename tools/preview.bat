@@ -13,5 +13,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
-"%OUT%" "%TEMP%"
+rem Optional second argument: path to a screenshot for lens_vs_officebtn.png.
+if "%~2"=="" (
+  "%OUT%" "%TEMP%"
+) else (
+  "%OUT%" "%TEMP%" "%~2"
+)
 endlocal

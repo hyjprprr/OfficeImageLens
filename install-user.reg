@@ -1,8 +1,10 @@
 Windows Registry Editor Version 5.00
 
-; Per-user COM registration for OfficeImageLens.dll
-; No administrator rights required. Double-click this file to import.
-; If the DLL is moved, update every CodeBase path below.
+; Per-user COM registration for OfficeImageLens.dll -- TEMPLATE ONLY.
+; Prefer running install-user.bat: it derives CodeBase from its own folder,
+; so no path needs to be edited here and nothing about your machine is stored.
+; If you insist on importing this file manually, replace __DLL_FILE_URL__ in
+; all three CodeBase entries with the file:/// URL of your own DLL first.
 
 ; ---- Word ----
 [HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}]
@@ -14,7 +16,7 @@ Windows Registry Editor Version 5.00
 "Class"="ImageLens.WordAddin"
 "Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
 "RuntimeVersion"="v4.0.30319"
-"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+"CodeBase"="__DLL_FILE_URL__"
 
 [HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D10}\ProgID]
 @="ImageLens.WordAddin"
@@ -35,7 +37,7 @@ Windows Registry Editor Version 5.00
 "Class"="ImageLens.ExcelAddin"
 "Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
 "RuntimeVersion"="v4.0.30319"
-"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+"CodeBase"="__DLL_FILE_URL__"
 
 [HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D11}\ProgID]
 @="ImageLens.ExcelAddin"
@@ -56,7 +58,7 @@ Windows Registry Editor Version 5.00
 "Class"="ImageLens.PowerPointAddin"
 "Assembly"="OfficeImageLens, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null"
 "RuntimeVersion"="v4.0.30319"
-"CodeBase"="file:///C:/Users/haopeng.sun/WorkBuddy/2026-12-09-13-40-33/OfficeImageLens/OfficeImageLens.dll"
+"CodeBase"="__DLL_FILE_URL__"
 
 [HKEY_CURRENT_USER\Software\Classes\CLSID\{D7A9C3E1-4F62-4B1A-9E88-2C6F1A3B7D12}\ProgID]
 @="ImageLens.PowerPointAddin"

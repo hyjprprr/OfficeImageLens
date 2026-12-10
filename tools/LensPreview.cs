@@ -144,9 +144,16 @@ internal static class LensPreview
     {
         string dir = args.Length > 0 ? args[0] : System.IO.Path.GetTempPath();
         SaveCompare(System.IO.Path.Combine(dir, "lens_compare_old_new.png"), 8);
-        SaveRealCompare(
-            @"C:\Users\haopeng.sun\.workbuddy\clipboard-images\clipboard-2026-12-09T08-55-01-483Z-e2325e0a.png",
-            System.IO.Path.Combine(dir, "lens_vs_officebtn.png"), 8);
+
+        // Optional second argument: a screenshot containing the real Office
+        // layout button. No machine-specific path is baked into the source.
+        if (args.Length > 1 && !string.IsNullOrEmpty(args[1])
+            && System.IO.File.Exists(args[1]))
+        {
+            SaveRealCompare(args[1],
+                System.IO.Path.Combine(dir, "lens_vs_officebtn.png"), 8);
+        }
+
         SaveSingle(System.IO.Path.Combine(dir, "lens_new_6x.png"), false, false, 6);
         SaveSingle(System.IO.Path.Combine(dir, "lens_new_hover_6x.png"), false, true, 6);
         SaveSingle(System.IO.Path.Combine(dir, "lens_old_6x.png"), true, false, 6);

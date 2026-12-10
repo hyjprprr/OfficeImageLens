@@ -47,7 +47,8 @@
 ```
 OfficeImageLens/
 ├── build.bat                  编译脚本（输出 OfficeImageLens.dll）
-├── install-user.reg           用户级 COM 注册（推荐，免管理员）
+├── install-user.bat           用户级 COM 注册（推荐，免管理员；路径自动计算）
+├── install-user.reg           用户级注册模板（占位符，需手动替换后导入）
 ├── uninstall-user.reg         卸载用户级注册
 ├── disable-all.reg            紧急禁用全部加载项（崩溃时使用）
 ├── install.bat                传统 RegAsm 注册（需管理员，备选）
@@ -137,11 +138,11 @@ Get-Process EXCEL -ErrorAction SilentlyContinue | Select-Object Id,StartTime,Mai
 
 ### 1.5 图标预览（可选）
 
-放大镜图标是 GDI+ 代码绘制的（不是图片资源）。调整造型后可双击 `tools/preview.bat`，它会在 `%TEMP%` 生成几张对比图：
+放大镜图标是 GDI+ 代码绘制的（不是图片资源）。调整造型后可双击 `tools/preview.bat`，它会在 `%TEMP%` 生成几张对比图。需要「与真实 Office 按钮对比」那张时，把截图作为第二个参数传给 `preview.bat`（例如拖到批处理文件上），源码里不保存任何截图路径：
 
 | 文件 | 内容 |
 |---|---|
-| `lens_vs_officebtn.png` | 新放大镜 vs 真实 Excel 布局按钮（检验风格是否一致） |
+| `lens_vs_officebtn.png` | 新放大镜 vs 真实 Excel 布局按钮（可选，需传入截图路径） |
 | `lens_new_6x.png` | 新图标 6 倍放大细节 |
 | `lens_new_hover_6x.png` | 悬停态 6 倍放大 |
 | `lens_compare_old_new.png` | 旧蓝色圆图标 vs 新图标 |
@@ -156,16 +157,13 @@ Get-Process EXCEL -ErrorAction SilentlyContinue | Select-Object Id,StartTime,Mai
 
 ### 2.1 方式 A：用户级注册（推荐）
 
-1. 确认 `OfficeImageLens.dll` 的路径与 `install-user.reg` 里三处 `CodeBase` 一致。
-2. 双击 `install-user.reg`，在注册表编辑器提示时确认导入。
+1. 确保 `OfficeImageLens.dll` 与脚本位于同一目录（先运行 `build.bat`，或从 Release 解压整套文件）。
+2. 双击 `install-user.bat`。它按**脚本自身所在目录**自动算出 `CodeBase` 并写入注册表，无需编辑任何文件。
 3. 重启 Office（见 2.3）。
 
-> **关键：`CodeBase` 写的是绝对路径。**
-> 默认内容类似：
-> ```
-> "CodeBase"="file:///C:/Users/<用户名>/WorkBuddy/.../OfficeImageLens/OfficeImageLens.dll"
-> ```
-> 如果把项目移动或复制到别处，必须用记事本打开 `install-user.reg`，把**三处** `CodeBase` 全部改成新路径（Word / Excel / PowerPoint 各一处），再重新导入。否则 Office 找不到 DLL，加载项不会生效。
+> **路径从哪来**：`install-user.bat` 用 `%~dp0` 取自身目录，拼出 `file:///...` 形式的 DLL 地址。项目移动或复制到别处后，重新运行一次脚本即可，不用手改路径。
+>
+> `install-user.reg` 只是**模板**：三处 `CodeBase` 均为占位符 `__DLL_FILE_URL__`，不含任何本机目录信息，也不建议直接双击导入。只有确实想手动导入时，才需要把占位符替换成自己 DLL 的 `file:///` 地址。
 
 ### 2.2 方式 B：RegAsm 注册（备选）
 
@@ -239,11 +237,11 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 |---|---|
 | **看不到放大镜** | 确认 Office 完全重启；检查 `COM 加载项` 里 Picture Lens 是否勾选；看日志有无 `Connect` 和 `SHOW overlay` 行。 |
 | **加载项被禁用** | `文件 > 选项 > 加载项 > 禁用项目` 中重新启用。 |
-| **Excel 启动时崩溃 / 提示 imagelens.exceladdin 有问题** | 先双击 `disable-all.reg` 让 Office 跳过加载项，确认能打开；再双击 `install-user.reg` 恢复并把日志发出来。当前版本已使用 Office 官方 `Extensibility.IDTExtensibility2`，UI 初始化推迟到 `OnConnection`。 |
+| **Excel 启动时崩溃 / 提示 imagelens.exceladdin 有问题** | 先双击 `disable-all.reg` 让 Office 跳过加载项，确认能打开；再运行 `install-user.bat` 恢复并把日志发出来。当前版本已使用 Office 官方 `Extensibility.IDTExtensibility2`，UI 初始化推迟到 `OnConnection`。 |
 | **布局按钮被隐藏 / 收起** | 新版本已消除剪贴板调用并改用 owned window。若仍出现，检查日志里 `OVERLAY_VISIBLE` 的 `overlap=` 是否为 `False`，以及取图是否走了 `THUMB`（走 `ORIGINAL` 才对）。 |
 | **图片带白边、不是原图** | 说明回退到了 `CopyPicture` 截图。Word 检查日志的 `W doc extract HIT` 与 `W capture: ORIGINAL`，PPT 检查 `P ppt extract HIT` 与 `P capture: ORIGINAL`，Excel 检查 `cell extract` / `shape HIT` 是否命中 `xl/media/imageN.*`。OneDrive 同步文件需能找到本地副本；未保存的新图、链接图片、旧版 `.doc` / `.xls` / `.ppt` 也会走回退。 |
 | **旧版 Excel 里单元格图片没有放大镜** | 「置于单元格中」是 Microsoft 365 / Excel 2024 功能，旧版不会触发该检测分支；浮动图片仍支持。详见开头「兼容性（Office 版本）」。 |
 | **图片只露出一半时按钮不出现** | Word 的 `GetPoint` 在对象未完整显示时会抛错，滚动到完整可见即可。 |
 | **编译报 DLL 被占用** | 见 1.4：彻底退出 Office，并结束无窗口的残留 Excel 进程。 |
-| **换位置后加载项失效** | 见 2.1：同步修改 `install-user.reg` 中三处 `CodeBase` 并重新导入。 |
+| **换位置后加载项失效** | 见 2.1：重新运行 `install-user.bat`，它会按新位置自动重算 `CodeBase`。 |
 | **剪贴板内容被改** | PPT / Word 走回退路径时会尝试还原，但某些延迟渲染格式可能无法完整恢复；Word、PPT 的原图提取与 Excel 均不碰剪贴板。 |
