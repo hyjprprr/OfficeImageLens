@@ -195,82 +195,116 @@ namespace ImageLens
         /// Excel 365「图片置于单元格中」：图片存在单元格值里，不在 Shapes 集合。
         /// 判据：Formula 是 "图片"/"Picture" 之类的占位文本，且 Text 为空。
         /// 取图只能用 Range.CopyPicture（渲染位图，受单元格显示尺寸限制）。
+        /// 注意：切 Sheet 后 Excel 常把 Selection 报成多格区域（如 I7:I8），
+        /// 此时 Formula 返回 object[,] 二维数组、Text 也可能带值，单格判据会落空；
+        /// 因此先按整块判，再逐格兜底，避免"图片就在选中区域里却看不见"。
         /// </summary>
         private static SelectionInfo ProbeCellPicture(dynamic application, dynamic selection)
         {
             try
             {
-                object formulaObj = null;
-                try { formulaObj = selection.Formula; }
+                // 路线一：整块 Selection 本身就是图片格（常见单格点击）
+                SelectionInfo hit = ProbeSingleCellPicture(application, selection);
+                if (hit != null) return hit;
+
+                // 路线二：多格区域逐格找图片格。
+                // 上限 256 格，避免用户全选整列时每 200ms 扫上百万格把 Office 拖死。
+                dynamic cells = null;
+                int count = 0;
+                try { cells = selection.Cells; count = (int)cells.Count; }
                 catch { return null; }
+                if (cells == null || count < 2 || count > 256) return null;
 
-                string formula = formulaObj as string;
-                if (string.IsNullOrEmpty(formula)) return null;
-
-                // 中文版 Excel 显示 "图片"，英文版可能是 "Picture" 或图片单元格的其他占位符
-                bool isPictureCell =
-                    formula == "图片" ||
-                    formula == "Picture" ||
-                    formula == "#VALUE!" ||
-                    (formula.StartsWith("=") && formula.IndexOf("IMAGE", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (!isPictureCell) return null;
-
-                string text = "";
-                try { text = (string)selection.Text; }
-                catch { }
-                if (!string.IsNullOrEmpty(text)) return null;
-
-                string sheetName = (string)application.ActiveSheet.Name;
-                string addr = (string)selection.Address();
-                string key = "E:C:" + sheetName + ":" + addr;
-
-                Rectangle bounds = GetRangeBounds(application, selection);
-                if (bounds.Width < 8 || bounds.Height < 8) return null;
-
-                // 提前拿到工作簿路径，供原图提取器使用（保留在闭包里）。
-                // OneDrive 文件的 FullName 是 https://d.docs.live.net/... 网页 URL，
-                // 不是本地文件路径，必须换成 OneDrive 本地同步副本。
-                string workbookPath = ResolveLocalWorkbookPath(application, sheetName);
-
-                Logger.WriteThrottled("E_CELLPIC",
-                    "E cell picture: formula=" + formula + " addr=" + addr + " bounds=" + bounds
-                    + " wb=" + workbookPath);
-
-                dynamic capturedRange = selection;
-                return new SelectionInfo(
-                    key,
-                    bounds,
-                    delegate
+                for (int i = 1; i <= count; i++)
+                {
+                    dynamic cell = null;
+                    try { cell = cells.Item(i); } catch { continue; }
+                    hit = ProbeSingleCellPicture(application, cell);
+                    if (hit != null)
                     {
-                        // 路线一：从 xlsx 里抠原图（真正的原始分辨率）。
-                        // Excel 打开 OneDrive 文件时对本地副本是独占锁，外部 FileStream 读不了，
-                        // 所以先让 Excel 自己 SaveCopyAs 一份临时副本，再从副本解析，用完删除。
-                        Image img = LoadOriginalImageViaCopy(application, workbookPath, sheetName, addr);
-                        if (img != null)
-                        {
-                            Logger.WriteThrottled("E_CELLCAP",
-                                "E cell capture: ORIGINAL " + img.Width + "x" + img.Height);
-                            return img;
-                        }
-
-                        // 路线二：回退到 CopyPicture 缩略图
-                        img = ClipboardImage.Capture(delegate
-                        {
-                            // xlScreen=1, xlBitmap=2
-                            capturedRange.CopyPicture(1, 2);
-                        });
-                        // 同上：CopyPicture 也会让 Excel 进入复制模式，读完图就清掉。
-                        ClearCopyMode(application);
-                        Logger.WriteThrottled("E_CELLCAP",
-                            "E cell capture: THUMB " + (img == null ? "NULL" : img.Width + "x" + img.Height));
-                        return img;
-                    });
+                        Logger.WriteThrottled("E_CELLMULTI",
+                            "E cell picture found in multi-cell selection: cell=" + i + "/" + count);
+                        return hit;
+                    }
+                }
+                return null;
             }
             catch (Exception ex)
             {
                 Logger.WriteThrottled("E_CELLPICERR", "E cell picture probe failed: " + ex.Message);
                 return null;
             }
+        }
+
+        /// <summary>判断单个单元格是否为「图片置于单元格中」，命中则构造 SelectionInfo。</summary>
+        private static SelectionInfo ProbeSingleCellPicture(dynamic application, dynamic cell)
+        {
+            object formulaObj = null;
+            try { formulaObj = cell.Formula; }
+            catch { return null; }
+
+            string formula = formulaObj as string;
+            if (string.IsNullOrEmpty(formula)) return null;
+
+            // 中文版 Excel 显示 "图片"，英文版可能是 "Picture"；
+            // 单元格图片在 OpenXML 里是 t="e" + v="#VALUE!"，COM 侧也可能直接暴露这个错误值。
+            bool isPictureCell =
+                formula == "图片" ||
+                formula == "Picture" ||
+                formula == "#VALUE!" ||
+                (formula.StartsWith("=") && formula.IndexOf("IMAGE", StringComparison.OrdinalIgnoreCase) >= 0);
+            if (!isPictureCell) return null;
+
+            string text = "";
+            try { text = (string)cell.Text; }
+            catch { }
+            if (!string.IsNullOrEmpty(text)) return null;
+
+            string sheetName = (string)application.ActiveSheet.Name;
+            string addr = (string)cell.Address();
+            string key = "E:C:" + sheetName + ":" + addr;
+
+            Rectangle bounds = GetRangeBounds(application, cell);
+            if (bounds.Width < 8 || bounds.Height < 8) return null;
+
+            // 提前拿到工作簿路径，供原图提取器使用（保留在闭包里）。
+            // OneDrive 文件的 FullName 是 https://d.docs.live.net/... 网页 URL，
+            // 不是本地文件路径，必须换成 OneDrive 本地同步副本。
+            string workbookPath = ResolveLocalWorkbookPath(application, sheetName);
+
+            Logger.WriteThrottled("E_CELLPIC",
+                "E cell picture: formula=" + formula + " addr=" + addr + " bounds=" + bounds
+                + " wb=" + workbookPath);
+
+            dynamic capturedRange = cell;
+            return new SelectionInfo(
+                key,
+                bounds,
+                delegate
+                {
+                    // 路线一：从 xlsx 里抠原图（真正的原始分辨率）。
+                    // Excel 打开 OneDrive 文件时对本地副本是独占锁，外部 FileStream 读不了，
+                    // 所以先让 Excel 自己 SaveCopyAs 一份临时副本，再从副本解析，用完删除。
+                    Image img = LoadOriginalImageViaCopy(application, workbookPath, sheetName, addr);
+                    if (img != null)
+                    {
+                        Logger.WriteThrottled("E_CELLCAP",
+                            "E cell capture: ORIGINAL " + img.Width + "x" + img.Height);
+                        return img;
+                    }
+
+                    // 路线二：回退到 CopyPicture 缩略图
+                    img = ClipboardImage.Capture(delegate
+                    {
+                        // xlScreen=1, xlBitmap=2
+                        capturedRange.CopyPicture(1, 2);
+                    });
+                    // 同上：CopyPicture 也会让 Excel 进入复制模式，读完图就清掉。
+                    ClearCopyMode(application);
+                    Logger.WriteThrottled("E_CELLCAP",
+                        "E cell capture: THUMB " + (img == null ? "NULL" : img.Width + "x" + img.Height));
+                    return img;
+                });
         }
 
         /// <summary>
