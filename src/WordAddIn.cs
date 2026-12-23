@@ -72,7 +72,10 @@ namespace ImageLens
                         || type == OfficeShapeType.WdInlineShapeLinkedPicture)
                     {
                         string key = "W:I:" + (int)shape.Range.Start;
-                        Rectangle bounds = GetBounds(application, shape.Range);
+                        double widthPt = 0, heightPt = 0;
+                        try { widthPt = (double)shape.Width; heightPt = (double)shape.Height; }
+                        catch { }
+                        Rectangle bounds = GetBounds(application, shape.Range, widthPt, heightPt);
 
                         // 链接图片没有内嵌媒体字节，只能走剪贴板；
                         // 真正的嵌入型图片按 InlineShapes 序号去 docx 里找原图。
@@ -101,7 +104,10 @@ namespace ImageLens
                     if (type == OfficeShapeType.MsoPicture || type == OfficeShapeType.MsoLinkedPicture)
                     {
                         string key = "W:S:" + (string)shape.Name;
-                        Rectangle bounds = GetBounds(application, shape);
+                        double widthPt = 0, heightPt = 0;
+                        try { widthPt = (double)shape.Width; heightPt = (double)shape.Height; }
+                        catch { }
+                        Rectangle bounds = GetBounds(application, shape, widthPt, heightPt);
 
                         // 链接图片没有内嵌媒体字节，只能走剪贴板。
                         Func<string, byte[]> extract = null;
@@ -275,8 +281,57 @@ namespace ImageLens
             return null;
         }
 
-        /// <summary>Word 的 GetPoint 在图形没完整露出时会抛异常，交给上层隐藏浮层。</summary>
-        private static Rectangle GetBounds(dynamic application, dynamic target)
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinRect
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinPoint
+        {
+            public int X, Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WinMonitorInfo
+        {
+            public int cbSize;
+            public WinRect rcMonitor;
+            public WinRect rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out WinRect rect);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromPoint(WinPoint pt, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref WinMonitorInfo info);
+
+        /// <summary>
+        /// Word 的 GetPoint 在图形没完整露出时会抛异常，交给上层隐藏浮层。
+        ///
+        /// 双屏不同缩放比时，GetPoint 返回的是「对象所在显示器的物理像素」（实测大屏 175%
+        /// 下同一张图 969px，2K 屏 125% 下 692px，与截图量到的选区宽度一致），而浮层
+        /// Form.Location / GetWindowRect / GetMonitorInfo 用的是宿主进程的系统 DPI 坐标系
+        /// （120 DPI）。因此必须把 GetPoint 的物理坐标换算回宿主坐标系：
+        ///
+        ///   ratio = GetPoint 宽度 / (对象 point 宽 × Zoom × 系统 DPI / 72)
+        ///   x_host = 屏起点_host + (x_phys - 屏起点_phys) / ratio
+        ///
+        /// 关键是「相对显示器起点」换算，不能把绝对坐标直接除以 ratio：大屏从 x=2560 开始，
+        /// 直接乘 0.714 会把整个锚点左移 2560×(1-0.714)≈732px，按钮就会跑到图片左上角。
+        /// ratio 由对象自身尺寸反推，不受 GetDpiForMonitor 在系统 DPI 感知进程里被虚拟化
+        /// 成 120 的影响。
+        /// </summary>
+        private static Rectangle GetBounds(dynamic application, dynamic target,
+            double widthPt, double heightPt)
         {
             dynamic window = application.ActiveWindow;
             int left = 0;
@@ -291,10 +346,100 @@ namespace ImageLens
             double zoom = 100.0;
             try { zoom = (double)window.View.Zoom.Percentage; }
             catch { }
+            if (zoom <= 0) zoom = 100.0;
+
+            int rawLeft = left, rawTop = top, rawWidth = width, rawHeight = height;
+            IntPtr hwnd = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
+            WinRect wr;
+            string wrText = "none";
+            if (hwnd != IntPtr.Zero && GetWindowRect(hwnd, out wr))
+            {
+                wrText = wr.Left + "/" + wr.Top + "/"
+                    + (wr.Right - wr.Left) + "/" + (wr.Bottom - wr.Top);
+            }
+
+            if (widthPt > 15 && heightPt > 15 && width > 0 && height > 0)
+            {
+                int systemDpi = AddInBase.GetWindowDpi();
+                double expectedW = widthPt * systemDpi / 72.0 * zoom / 100.0;
+                double expectedH = heightPt * systemDpi / 72.0 * zoom / 100.0;
+
+                if (expectedW > 20 && expectedH > 20)
+                {
+                    double ratio = width / expectedW;
+                    double ratioH = height / expectedH;
+                    if (ratio >= 0.5 && ratio <= 3.0 && Math.Abs(ratioH / ratio - 1.0) <= 0.20)
+                    {
+                        if (Math.Abs(ratio - 1.0) > 0.02)
+                            ConvertPhysicalToHost(hwnd, ratio, ref left, ref top, ref width, ref height,
+                                rawLeft, rawTop, rawWidth, rawHeight);
+                    }
+                    else
+                    {
+                        Logger.WriteThrottled("W_BOUNDS_STALE",
+                            "W bounds REJECT: rect=" + rawLeft + "/" + rawTop + "/" + rawWidth + "/" + rawHeight
+                            + " expected=" + expectedW.ToString("F0") + "/" + expectedH.ToString("F0")
+                            + " ratio=" + ratio.ToString("F3") + " ratioH=" + ratioH.ToString("F3")
+                            + " pt=" + widthPt.ToString("F1") + "/" + heightPt.ToString("F1")
+                            + " zoom=" + zoom.ToString("F0") + "% systemDpi=" + systemDpi
+                            + " winRect=" + wrText);
+                        throw new InvalidOperationException("Word GetPoint coordinate scale is invalid");
+                    }
+                }
+            }
+
             Logger.WriteThrottled("W_BOUNDS",
                 "W bounds: rect=" + left + "/" + top + "/" + width + "/" + height
-                + " zoom=" + zoom.ToString("F0") + "%");
+                + (rawLeft != left || rawTop != top || rawWidth != width
+                    ? " raw=" + rawLeft + "/" + rawTop + "/" + rawWidth + "/" + rawHeight
+                    : "")
+                + " zoom=" + zoom.ToString("F0") + "% dpi=" + AddInBase.GetWindowDpi()
+                + " pt=" + widthPt.ToString("F1") + "/" + heightPt.ToString("F1")
+                + " winRect=" + wrText);
             return new Rectangle(left, top, width, height);
+        }
+
+        /// <summary>把 GetPoint 的物理像素坐标换算回宿主进程的系统 DPI 坐标空间。</summary>
+        private static void ConvertPhysicalToHost(IntPtr hwnd, double ratio,
+            ref int left, ref int top, ref int width, ref int height,
+            int rawLeft, int rawTop, int rawWidth, int rawHeight)
+        {
+            IntPtr monitor = hwnd != IntPtr.Zero ? MonitorFromWindow(hwnd, 2) : IntPtr.Zero;
+            IntPtr primary = MonitorFromPoint(new WinPoint { X = 0, Y = 0 }, 1);
+            WinMonitorInfo mi = new WinMonitorInfo();
+            WinMonitorInfo pi = new WinMonitorInfo();
+            mi.cbSize = Marshal.SizeOf(typeof(WinMonitorInfo));
+            pi.cbSize = mi.cbSize;
+
+            if (monitor == IntPtr.Zero || primary == IntPtr.Zero
+                || !GetMonitorInfo(monitor, ref mi) || !GetMonitorInfo(primary, ref pi))
+            {
+                Logger.WriteThrottled("W_BOUNDS_SCALE",
+                    "W bounds SCALE skipped (no monitor info) ratio=" + ratio.ToString("F3"));
+                return;
+            }
+
+            // Windows 在系统 DPI 感知进程的虚拟桌面里，把每块屏相对主屏的偏移按自身
+            // DPI 比例放大到物理像素空间；这里按所在方位选主屏的对应边作为锚点还原。
+            int anchorX = mi.rcMonitor.Left >= pi.rcMonitor.Right ? pi.rcMonitor.Right : pi.rcMonitor.Left;
+            int anchorY = mi.rcMonitor.Top >= pi.rcMonitor.Bottom ? pi.rcMonitor.Bottom : pi.rcMonitor.Top;
+            double originX = anchorX + (mi.rcMonitor.Left - anchorX) * ratio;
+            // 纵向不能照搬同一套比例：实测副屏相对主屏下移 181 宿主像素时，GetPoint 的
+            // 物理 Y 起点按 1.4 放大到 253，而浮层窗口落点仍以 181 为基准，两者差
+            // (ratio-1)×181 ≈ 72 物理像素，正是按钮看起来「偏高」的原因。
+            double originY = anchorY + (mi.rcMonitor.Top - anchorY);
+
+            left = (int)Math.Round(mi.rcMonitor.Left + (rawLeft - originX) / ratio);
+            top = (int)Math.Round(mi.rcMonitor.Top + (rawTop - originY) / ratio);
+            width = (int)Math.Round(rawWidth / ratio);
+            height = (int)Math.Round(rawHeight / ratio);
+
+            Logger.WriteThrottled("W_BOUNDS_SCALE",
+                "W bounds SCALE ratio=" + ratio.ToString("F3")
+                + " monHost=" + mi.rcMonitor.Left + "/" + mi.rcMonitor.Top
+                + " monPhysOrigin=" + originX.ToString("F0") + "/" + originY.ToString("F0")
+                + " raw=" + rawLeft + "/" + rawTop + "/" + rawWidth + "/" + rawHeight
+                + " => " + left + "/" + top + "/" + width + "/" + height);
         }
     }
 }

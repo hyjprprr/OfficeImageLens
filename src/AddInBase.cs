@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace ImageLens
 {
@@ -21,6 +22,87 @@ namespace ImageLens
         [DllImport("user32.dll")]
         private static extern int GetWindowThreadProcessId(IntPtr hWnd, out int processId);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDc);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetDeviceCaps(IntPtr hDc, int index);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetDpiForWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+        [DllImport("shcore.dll")]
+        private static extern int GetDpiForMonitor(IntPtr hMonitor, int dpiType,
+            out uint dpiX, out uint dpiY);
+
+        private const int LogPixelsX = 88;
+        private const int LogPixelsY = 90;
+        private const int MonitorDefaultToNearest = 2;
+
+        /// <summary>宿主主窗口当前所在的显示器句柄（用于感知跨屏拖动）。</summary>
+        internal static IntPtr GetHostMonitor()
+        {
+            try
+            {
+                IntPtr hwnd = Process.GetCurrentProcess().MainWindowHandle;
+                return hwnd == IntPtr.Zero
+                    ? IntPtr.Zero
+                    : MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+            }
+            catch { return IntPtr.Zero; }
+        }
+
+        /// <summary>
+        /// 宿主进程坐标空间的有效 DPI（即 WinForms Screen / Form.Location / UpdateLayeredWindow
+        /// 使用的那一套坐标系的 DPI）。Office 是系统 DPI 感知进程，跨不同缩放的显示器时，
+        /// 这套坐标系不会跟着目标显示器变，而 Word 的 GetPoint 却按目标显示器 DPI 返回，
+        /// 因此需要用 systemDpi / monitorDpi 做归一化（见 WordAddIn.GetBounds）。
+        /// </summary>
+        internal static int GetWindowDpi()
+        {
+            try
+            {
+                IntPtr monitor = GetHostMonitor();
+                if (monitor != IntPtr.Zero)
+                {
+                    uint dpiX, dpiY;
+                    if (GetDpiForMonitor(monitor, 0, out dpiX, out dpiY) >= 0 && dpiX > 0)
+                        return (int)dpiX;
+                }
+            }
+            catch { }
+
+            try
+            {
+                IntPtr hwnd = Process.GetCurrentProcess().MainWindowHandle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    uint dpi = GetDpiForWindow(hwnd);
+                    if (dpi > 0) return (int)dpi;
+                }
+            }
+            catch { }
+
+            try
+            {
+                IntPtr dc = GetDC(IntPtr.Zero);
+                if (dc != IntPtr.Zero)
+                {
+                    int value = GetDeviceCaps(dc, LogPixelsX);
+                    ReleaseDC(IntPtr.Zero, dc);
+                    if (value > 0) return value;
+                }
+            }
+            catch { }
+            return 96;
+        }
+
         private readonly string _appName;
 
         private Timer _timer;
@@ -33,6 +115,8 @@ namespace ImageLens
         private bool _disposed;
         private bool _warmedUp;
         private DateTime _lastErrorLog = DateTime.MinValue;
+        private string _displaySignature;
+        private DateTime _displayChangedAt = DateTime.MinValue;
 
         protected AddInBase(string appName)
         {
@@ -48,6 +132,8 @@ namespace ImageLens
             {
                 _overlay = new MagnifierOverlay();
                 _overlay.LensClicked += OnLensClicked;
+                _displaySignature = DisplaySignature();
+                SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
                 _timer = new Timer();
                 // 启动后先歇 1.5 秒，避开 Office 自己的初始化风暴
@@ -68,6 +154,8 @@ namespace ImageLens
             Logger.Write(_appName + " Disconnect");
             if (_disposed) return;
             _disposed = true;
+
+            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
 
             if (_timer != null)
             {
@@ -100,6 +188,38 @@ namespace ImageLens
         /// <summary>由各组件实现：返回当前选中的图片及其屏幕矩形。</summary>
         protected abstract SelectionInfo ProbeSelection(dynamic application);
 
+        private static string DisplaySignature()
+        {
+            Rectangle v = SystemInformation.VirtualScreen;
+            return v.X + "/" + v.Y + "/" + v.Width + "/" + v.Height
+                + "/" + GetWindowDpi() + "/" + GetHostMonitor().ToInt64();
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            HandleDisplayChange("SystemEvents");
+        }
+
+        private void HandleDisplayChange(string reason)
+        {
+            string sig = DisplaySignature();
+            if (sig == _displaySignature) return;
+            _displaySignature = sig;
+            _displayChangedAt = DateTime.Now;
+
+            if (_overlay != null)
+            {
+                _overlay.Hide();
+                _overlay.InvalidatePosition();
+            }
+
+            Logger.Write(_appName + " display changed (" + reason + "): " + sig
+                + " virtual=" + SystemInformation.VirtualScreen
+                + " primary=" + Screen.PrimaryScreen.Bounds
+                + " work=" + Screen.PrimaryScreen.WorkingArea
+                + " dpi=" + GetWindowDpi());
+        }
+
         private void OnTimerTick(object sender, EventArgs e)
         {
             if (_disposed || _overlay == null || _timer == null) return;
@@ -109,6 +229,22 @@ namespace ImageLens
                 _warmedUp = true;
                 _timer.Interval = 200;
                 Logger.Write(_appName + " timer warmed up");
+            }
+
+            // 远程桌面/虚拟显示器切分辨率时，SystemEvents 不一定报得上来，
+            // 每次 tick 顺手比对虚拟桌面尺寸与 DPI，确保能立刻发现切换。
+            if (DisplaySignature() != _displaySignature)
+            {
+                HandleDisplayChange("poll");
+            }
+
+            // 分辨率刚变的瞬间，Office 的屏幕坐标会短暂沿用旧 DPI 缓存
+            // （Word 实测可出现 1.75 倍的坐标，持续约 1~3 秒）。
+            // 先让浮层收起，等宿主校准完再重新定位，避免它一瞬间飞到屏幕边缘。
+            if (DateTime.Now - _displayChangedAt < TimeSpan.FromMilliseconds(600))
+            {
+                _overlay.Hide();
+                return;
             }
 
             // Office 最小化、或者用户切到别的程序时，浮层必须收起来，

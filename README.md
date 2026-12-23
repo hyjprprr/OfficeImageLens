@@ -31,13 +31,14 @@
 ## 下载与版本
 
 - 仓库地址：<https://github.com/hyjprprr/OfficeImageLens>
-- 最新发布：[v0.0.2](https://github.com/hyjprprr/OfficeImageLens/releases/tag/v0.0.2) —— 修复页面缩放后放大镜锚点偏移，包含编译好的 `OfficeImageLens.dll`、安装/卸载脚本、源码与本文档。
-  - 发布包名：`OfficeImageLens-v0.0.2.zip`，直接下载解压后按「二、安装」操作即可，无需自己编译。
+- 最新发布：[v0.0.3](https://github.com/hyjprprr/OfficeImageLens/releases/tag/v0.0.3) —— 修复双屏不同缩放比 / 桌面分辨率变化后 Word 放大镜位置大幅偏离、消失或偏高的问题，包含编译好的 `OfficeImageLens.dll`、安装/卸载脚本、源码与本文档。
+  - 发布包名：`OfficeImageLens-v0.0.3.zip`，直接下载解压后按「二、安装」操作即可，无需自己编译。
 - 克隆源码：`git clone https://github.com/hyjprprr/OfficeImageLens.git`
   - 注意：仓库按 `.gitignore` 规则**不跟踪 `*.dll`**，克隆后需先运行 `build.bat` 生成 DLL，或直接下载上面的 release 包。
 
 | 版本 | 内容 |
 |---|---|
+| v0.0.3 | 修复双屏混合 DPI / 分辨率变化后 Word 放大镜错位、消失与偏高：`Window.GetPoint` 返回对象所在显示器的物理像素，改为按对象自身尺寸反推比例并以显示器起点为基准换算回宿主坐标系（X/Y 分别处理纵向偏移），跨屏拖动与显示设置变化自动收起浮层并清缓存；浮层改用宿主 Win32 窗口矩形做边界、关闭 DPI 自动缩放并做落点自校准，避免被 `Screen.WorkingArea` 钳到屏幕边缘。 |
 | v0.0.2 | 修复 Excel 页面缩放后放大镜锚点偏移：`Range/Shape.Left/Top` 到屏幕像素的换算补上 `ActiveWindow.Zoom` 与 DPI；Word / PPT 定位日志补记 Zoom。 |
 | v0.0.1 | 首版：Word / Excel / PowerPoint 图片放大镜与看板；Excel OpenXML 原图提取（含单元格图片，限 Microsoft 365 / Excel 2024）；Word `.docx` 与 PowerPoint `.pptx` OpenXML 原图提取（内嵌图按序号、浮动图按形状 ID / 尾号匹配），失败回退剪贴板；Word 放大镜按钮与「布局选项」对齐。 |
 
@@ -226,6 +227,7 @@ $t.FullName    # 应输出 ImageLens.ExcelAddin
 - **Word 已支持 docx 原图**：`word/document.xml` 里按 `wp:docPr`（浮动图）或 `wp:inline` 序号（内嵌图）定位 `a:blip/@r:embed`，经 `word/_rels/document.xml.rels` 读到 `word/media/imageN.*` 原始字节；文档被独占或未保存时先 `SaveCopyAs` 临时副本再读。日志记 `W doc extract HIT` 与 `W capture: ORIGINAL`。链接图片、页眉/页脚图片、老式 `.doc` 无法走这条路，仍回退剪贴板。
 - **PPT 已支持 pptx 原图**：用 COM `SlideIndex` 在 `ppt/presentation.xml` 的 `sldIdLst` 里映射真实 slide part（不靠 `slideN.xml` 文件名猜），再按 `p:cNvPr/@name` 找 `a:blip/@r:embed`，经 slide rels 读 `ppt/media/imageN.*` 原始字节；被独占或未保存时先 `SaveCopyAs` 临时副本。日志记 `P ppt extract HIT` 与 `P capture: ORIGINAL`。一页多图且名字对不上时不猜图、直接回退，只有唯一一张 `p:pic` 时才兜底。链接图片、形状填充/组合内图片、老式 `.ppt` 仍回退剪贴板。
 - **坐标**：Word 用 `Window.GetPoint`，PPT 用 `DocumentWindow.PointsToScreenPixelsX/Y`，两者返回值已随视图缩放变化。Excel 的 `Window.PointsToScreenPixelsX/Y(m)` 实际是「A1 屏幕原点 + m 像素」（m 是像素，不是 point），而 `Range/Shape.Left/Top` 是文档 point；因此必须先按 `DPI/72 × Zoom/100` 换算成像素，否则缩放后放大镜会按 Zoom 比例整体偏移。三个宿主都把当前 Zoom 写进定位日志。
+- **分辨率 / DPI 变化与跨屏拖动**：Word 的 `Window.GetPoint` 返回的是「对象所在显示器的物理 DPI」像素，而浮层（WinForms）用的是宿主进程的系统 DPI 坐标系。Office 为系统 DPI 感知，双屏缩放比不同时（如 2K 屏 125% = 120 DPI、大屏 175% = 168 DPI），把窗口拖到大屏后同一张图的 `GetPoint` 宽度会从 692 变成 969（正好 168/120 = 1.4 倍），锚点整个偏掉。现在 `WordAddIn.GetBounds` 用「对象 point 尺寸 × Zoom × 系统 DPI」反推 `ratio = GetPoint 宽度 / 应有宽度`，再按**显示器起点相对换算** `x_host = 屏起点_host + (x_phys - 屏起点_phys) / ratio` 把 left/top/width/height 映射回宿主坐标系（`W_BOUNDS_SCALE`）；注意不能直接把绝对坐标除以 ratio，否则大屏 x=2560 起的坐标会整体左移 732px，按钮跑到图片左上角；纵向副屏起点不按 ratio 缩放（GetPoint 物理 Y 起点 253 而浮层窗口落点基准仍是宿主坐标 181，多算一次会偏高约 72 物理像素）。`ratio` 从对象自身尺寸反推，不受 `GetDpiForMonitor` 在系统 DPI 感知进程里被虚拟化成 120 的影响；宽高两方向系数矛盾才拒绝（`W_BOUNDS_STALE`）。`AddInBase` 通过 `SystemEvents.DisplaySettingsChanged` + 每 tick 比对虚拟桌面尺寸/宿主所在显示器感知切换，瞬间收起浮层并清空位置缓存；浮层改用宿主窗口 Win32 矩形做边界并拒绝被钳制超过 64px（`OVERLAY_BOGUS`），同时关闭 WinForms 的 DPI 自动缩放。
 - **Word 按钮位置**：Word 图片的 `floatingShape` 为 `false`，但它的「布局选项」按钮高度基准与 Excel 浮动图片一致。浮层按宿主名改用布局按钮实测中心高度，并留出约 14px 水平间距，既不贴住布局按钮，也不遮挡右侧的「插入批注」按钮。
 - **浮层**：分层窗口（`UpdateLayeredWindow`）+ 4 倍超采样绘制再缩小，边缘平滑无绿边；作为 Excel 主窗口的 owned window 存在，不进入全局置顶组，因此不会压掉 Excel 自己的「布局选项」按钮。
 - **日志**：`%LOCALAPPDATA%\ImageLens\imagelens.log`，记录检测、取图路径、坐标、浮层状态，排查时附上此文件。

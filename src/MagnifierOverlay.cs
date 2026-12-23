@@ -79,6 +79,23 @@ namespace ImageLens
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr SetWindowLong(IntPtr hWnd, int nIndex, IntPtr value);
 
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter,
+            int x, int y, int cx, int cy, uint flags);
+
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoZOrder = 0x0004;
+        private const uint SwpNoActivate = 0x0010;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
         private readonly ToolTip _tip;
         private bool _ownerAttached;
         private bool _contentReady;
@@ -97,6 +114,9 @@ namespace ImageLens
             // 浮动「布局选项」按钮，导致它一出现就被收起。
             TopMost = false;
             // 不用 TransparencyKey / Region —— 透明完全交给分层窗口的 alpha 通道。
+            // 关闭 WinForms 的 DPI 自动缩放：分辨率/缩放切换后，窗体不能被自动放大，
+            // 否则 UpdateLayeredWindow 推入的 34x34 位图与窗体实际尺寸会错位。
+            AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(IconSize, IconSize);
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
@@ -124,10 +144,15 @@ namespace ImageLens
         {
         }
 
-        public void ShowAt(Rectangle imageBounds, bool floatingShape, string host)
+        /// <summary>分辨率/DPI 变化后清空位置缓存，下一次 ShowAt 强制重新推送分层窗口。</summary>
+        public void InvalidatePosition()
         {
-            Rectangle work = Screen.FromRectangle(imageBounds).WorkingArea;
+            _lastPushed = new Point(int.MinValue, int.MinValue);
+            _contentReady = false;
+        }
 
+        public bool ShowAt(Rectangle imageBounds, bool floatingShape, string host)
+        {
             // 两类图片的 Excel「布局选项」按钮垂直位置不同（实测）：
             //   内嵌图片：按钮底边贴近单元格顶边，按钮中心 ≈ Top - 17.5
             //   浮动图片：按钮顶边贴近图片顶边，按钮中心 ≈ Top + 11.5
@@ -143,13 +168,52 @@ namespace ImageLens
                 ? imageBounds.Top - FloatingLift + (isWord ? WordDrop : 0) + LegacyCenter
                 : imageBounds.Top - LayoutButtonHeight - CellLift + LegacyCenter;
 
-            int x = centerX - IconSize / 2;
-            int y = centerY - IconSize / 2;
+            int desiredX = centerX - IconSize / 2;
+            int desiredY = centerY - IconSize / 2;
+            int x = desiredX;
+            int y = desiredY;
 
-            if (x < work.Left + 2) x = work.Left + 2;
-            if (y < work.Top + 2) y = work.Top + 2;
-            if (x > work.Right - IconSize - 2) x = work.Right - IconSize - 2;
-            if (y > work.Bottom - IconSize - 2) y = work.Bottom - IconSize - 2;
+            // Word 不能用 WinForms 的 Screen.WorkingArea 做边界：双屏不同缩放比时，
+            // GetPoint 给的是物理像素而 Screen.WorkingArea 是系统 DPI 虚拟化的，
+            // 两套坐标一混就会把按钮钳到错误的屏幕边缘。改用宿主窗口的 Win32 矩形
+            // 做边界（与 GetPoint 同属 Win32 屏幕坐标），留 60px 余量。
+            Rectangle bound;
+            if (isWord)
+            {
+                NativeRect hostRect;
+                IntPtr owner = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
+                if (owner != IntPtr.Zero && GetWindowRect(owner, out hostRect))
+                {
+                    bound = Rectangle.FromLTRB(
+                        hostRect.Left - 60, hostRect.Top - 60,
+                        hostRect.Right + 60, hostRect.Bottom + 60);
+                }
+                else
+                {
+                    bound = Screen.FromRectangle(imageBounds).WorkingArea;
+                }
+            }
+            else
+            {
+                bound = Screen.FromRectangle(imageBounds).WorkingArea;
+            }
+
+            if (x < bound.Left + 2) x = bound.Left + 2;
+            if (y < bound.Top + 2) y = bound.Top + 2;
+            if (x > bound.Right - IconSize - 2) x = bound.Right - IconSize - 2;
+            if (y > bound.Bottom - IconSize - 2) y = bound.Bottom - IconSize - 2;
+
+            // 最后一道防线：Word 中图片必然完整可见，按钮最多只该被宿主窗口边缘挤回
+            // 几十像素。若钳制量远超这个值，说明锚点本身不可信，直接隐藏。
+            if (isWord && (Math.Abs(x - desiredX) > 64 || Math.Abs(y - desiredY) > 64))
+            {
+                Logger.WriteThrottled("OVERLAY_BOGUS",
+                    "overlay: REJECT bogus anchor=" + imageBounds
+                    + " desired=" + desiredX + "/" + desiredY + " clamped=" + x + "/" + y
+                    + " bound=" + bound + " host=" + host);
+                Hide();
+                return false;
+            }
 
             _targetLocation = new Point(x, y);
 
@@ -159,9 +223,8 @@ namespace ImageLens
                 Show();
             }
 
-            // 把浮层挂到 Excel 主窗口作为 owner：owned 窗口会跟随 Excel 的 z-order，
-            // 在不进入全局置顶组的前提下仍然浮在 Excel 工作区之上。
-            // 这是进程内 COM 加载项，取当前进程的 MainWindowHandle 就是 Excel 主窗口。
+            // 把浮层挂到 Office 主窗口作为 owner：owned 窗口会跟随宿主的 z-order，
+            // 在不进入全局置顶组的前提下仍然浮在工作区之上。
             if (!_ownerAttached && IsHandleCreated)
             {
                 try
@@ -183,6 +246,38 @@ namespace ImageLens
                 Render();
             }
 
+            // 自校准：混合 DPI 下，WinForms/UpdateLayeredWindow 提交的坐标与窗口
+            // 实际落点可能存在固定偏移。用 GetWindowRect 读回真实落点并反向补偿，
+            // 保证按钮最终真的落在 _targetLocation 上，而不是"以为"落在那里。
+            NativeRect actual;
+            if (IsHandleCreated && GetWindowRect(Handle, out actual))
+            {
+                int dx = actual.Left - x;
+                int dy = actual.Top - y;
+                Logger.WriteThrottled("OVERLAY_RECT",
+                    "overlay rect: target=" + _targetLocation
+                    + " actual=" + actual.Left + "/" + actual.Top
+                    + "/" + (actual.Right - actual.Left) + "/" + (actual.Bottom - actual.Top)
+                    + " delta=" + dx + "/" + dy
+                    + " bound=" + bound);
+                if (dx != 0 || dy != 0)
+                {
+                    Point corrected = new Point(x - dx, y - dy);
+                    SetWindowPos(Handle, IntPtr.Zero, corrected.X, corrected.Y,
+                        0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+                    _targetLocation = corrected;
+                    _lastPushed = corrected;
+                    Render();
+                    NativeRect after;
+                    if (GetWindowRect(Handle, out after))
+                    {
+                        Logger.WriteThrottled("OVERLAY_RECT_FIX",
+                            "overlay rect fixed: " + after.Left + "/" + after.Top
+                            + "/" + (after.Right - after.Left) + "/" + (after.Bottom - after.Top));
+                    }
+                }
+            }
+
             int btnY = alignWithFloatingButton ? imageBounds.Top : imageBounds.Top - LayoutButtonHeight;
             Rectangle layoutBtn = new Rectangle(
                 imageBounds.Right, btnY, LayoutButtonWidth, LayoutButtonHeight);
@@ -192,6 +287,7 @@ namespace ImageLens
                 + " layoutBtn=" + layoutBtn
                 + " overlap=" + layoutBtn.IntersectsWith(new Rectangle(_targetLocation, Size))
                 + " pushed=" + needPush + " owner=" + _ownerAttached + " handle=" + Handle);
+            return true;
         }
 
         protected override void OnMouseEnter(EventArgs e)
