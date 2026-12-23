@@ -1,0 +1,52 @@
+name: Publish v0.0.3 release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore compiled DLL
+        run: |
+          cat .github/release-assets/v0.0.3.dll.gz.b64.part1 \
+              .github/release-assets/v0.0.3.dll.gz.b64.part2 \
+            | base64 -d | gzip -d > OfficeImageLens.dll
+          test -s OfficeImageLens.dll
+
+      - name: Build release archive
+        run: |
+          mkdir -p pkg/tools pkg/src
+          cp OfficeImageLens.dll README.md LICENSE build.bat install.bat \
+             install-user.bat install-user.reg uninstall.bat uninstall-user.reg \
+             disable-all.reg pkg/
+          cp tools/LensPreview.cs tools/preview.bat pkg/tools/
+          cp src/*.cs pkg/src/
+          (cd pkg && zip -q -r ../OfficeImageLens-v0.0.3.zip .)
+          ls -l OfficeImageLens-v0.0.3.zip
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cat > release-notes.md <<'EOF'
+修复双屏不同缩放比 / 桌面分辨率变化后 Word 放大镜位置大幅偏离、消失或偏高的问题。
+
+- Word `Window.GetPoint` 返回的是对象所在显示器的物理像素，而 WinForms 浮层使用宿主进程的系统 DPI 坐标系。双屏缩放比不同（如 125% / 175%）时，把 Word 窗口拖到另一块屏会让锚点整体偏移。
+- `WordAddIn.GetBounds` 改为按对象自身 point 尺寸 × Zoom × 系统 DPI 反推比例，并以显示器起点为基准换算回宿主坐标系；X/Y 分别处理纵向偏移，使放大镜贴回图片右上角。
+- `AddInBase` 感知显示设置变化与宿主跨屏切换，过渡期间收起浮层并清空位置缓存，校准后自动恢复。
+- `MagnifierOverlay` 改用宿主 Win32 窗口矩形做边界（不再依赖双屏混缩放下失真的 `Screen.WorkingArea`），关闭 WinForms DPI 自动缩放，并回读分层窗口真实落点做自校准。
+- README 补充混合 DPI 坐标换算说明与 v0.0.3 版本记录。
+
+附件：`OfficeImageLens-v0.0.3.zip`（含已编译 `OfficeImageLens.dll`、安装/卸载脚本、源码与 README）。解压后运行 `install-user.bat`，重启 Office 即可。
+EOF
+          gh release create v0.0.3 \
+            --title "v0.0.3 - 修复双屏混合 DPI 下 Word 放大镜定位" \
+            --notes-file release-notes.md \
+            OfficeImageLens-v0.0.3.zip
